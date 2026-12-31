@@ -1,0 +1,11 @@
+# Kredensial pribadi (gunakan secrets.example.h sebagai template)
+secrets.h
+
+# File backup lokal
+*.bkp
+
+# Output build lokal (jika ada)
+build/
+*.bin
+*.elf
+*.map
