@@ -1228,12 +1228,24 @@ input[type=text]{width:100%;background:#101217;border:1px solid #353844;color:#e
   };
 
   document.getElementById('bGetBk').onclick=function(){
+    var inp=document.getElementById('inBk'), msg=document.getElementById('bkMsg');
+    function fallbackCopy(t){
+      inp.focus(); inp.select();
+      try{ inp.setSelectionRange(0, t.length); }catch(e){}
+      var ok=false;
+      try{ ok=document.execCommand('copy'); }catch(e){}
+      msg.textContent=ok?'TERSALIN':'TEKS DIPILIH';
+    }
     fetch('/backup',{cache:'no-store'}).then(function(r){return r.text();}).then(function(t){
-      var inp=document.getElementById('inBk');
-      inp.value=t; inp.select();
-      try{ navigator.clipboard.writeText(t); }catch(e){}
-      document.getElementById('bkMsg').textContent='TERSALIN';
-    }).catch(function(){});
+      inp.value=t;
+      if(navigator.clipboard && window.isSecureContext){
+        navigator.clipboard.writeText(t).then(function(){
+          msg.textContent='TERSALIN';
+        }).catch(function(){ fallbackCopy(t); });
+      } else {
+        fallbackCopy(t);
+      }
+    }).catch(function(){ msg.textContent='GAGAL AMBIL'; });
   };
   document.getElementById('bSetBk').onclick=function(){
     var code=document.getElementById('inBk').value.trim();
