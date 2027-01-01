@@ -29,10 +29,13 @@
  * - GND -> GND
  * - SCL -> D1 (GPIO 5)
  * - SDA -> D2 (GPIO 4)
+ * Buzzer Aktif (opsional):
+ * - (+) -> D7 (GPIO 13)
+ * - (-) -> GND
  *
  * Pengaturan Arduino IDE:
  * - Board      : NodeMCU 1.0 (ESP-12E Module)
- * - Flash Size : 4MB (FS:1MB OTA:~1019KB) atau minimal ada partisi FS (LittleFS)
+ * - Flash Size : 4MB (FS:2MB OTA:~1019KB) atau sesuai default partisi agar data tidak bergeser
  * - Erase Flash: Only Sketch (agar data Pet & Digi-Dex tidak terhapus saat update)
  * ============================================================================
  */
@@ -67,9 +70,11 @@ const char* AP_PASS   = "12345678";
 #define SCREEN_ADDRESS 0x3C
 
 // Pinout NodeMCU ESP8266 Amica
-#define OLED_SDA   4   // D2 (GPIO 4)
-#define OLED_SCL   5   // D1 (GPIO 5)
-#define FLASH_BTN  0   // D3 (GPIO 0 / tombol FLASH di board)
+#define OLED_SDA            4    // D2 (GPIO 4)
+#define OLED_SCL            5    // D1 (GPIO 5)
+#define FLASH_BTN           0    // D3 (GPIO 0 / tombol FLASH di board)
+#define BUZZER_PIN          13   // D7 (GPIO 13) -> positif (+) buzzer aktif
+#define BUZZER_ACTIVE_LEVEL HIGH // Ubah ke LOW bila memakai modul active-low
 
 // Aturan Siklus Hidup 1 Tahun (365 Hari)
 #define HUNGER_DECAY_PER_SEC   (100.0f / 86400.0f)  // 100% -> 0% dalam ~24 jam (terjaga)
@@ -1071,11 +1076,17 @@ input[type=text]{width:100%;background:#101217;border:1px solid #353844;color:#e
       <button id="bAuto" type="button">AUTO-SLIDE: ON</button>
       <button id="bDim" type="button">DIM MALAM: ON</button>
     </div>
+    <div class="grid3" style="margin-top:6px">
+      <button id="bSnd" type="button">SUARA: ON</button>
+      <button id="bChm" type="button">CHIME: ON</button>
+      <button id="bBeep" type="button">TES</button>
+    </div>
     <div class="row">
       <span style="font-size:10px;color:#9a9ea9">KONTRAS</span>
       <input id="slCon" type="range" min="15" max="255" value="120">
       <span class="val" id="vCon">120</span>
     </div>
+    <div class="note">Suara &amp; chime otomatis hening jam 22:00–06:00.</div>
   </div>
 
   <div class="card">
@@ -1128,6 +1139,9 @@ input[type=text]{width:100%;background:#101217;border:1px solid #353844;color:#e
   document.getElementById('bHatch').onclick=function(){ api('/revive'); };
   document.getElementById('bAuto').onclick=function(){ api('/set?auto=toggle'); };
   document.getElementById('bDim').onclick=function(){ api('/set?dim=toggle'); };
+  document.getElementById('bSnd').onclick=function(){ api('/set?snd=toggle'); };
+  document.getElementById('bChm').onclick=function(){ api('/set?chm=toggle'); };
+  document.getElementById('bBeep').onclick=function(){ fetch('/beep',{cache:'no-store'}).catch(function(){}); };
   document.getElementById('bRefWx').onclick=function(){ api('/wx'); };
   document.getElementById('bPeek').onclick=function(){
     peekAll=!peekAll;
@@ -1385,6 +1399,10 @@ input[type=text]{width:100%;background:#101217;border:1px solid #353844;color:#e
       bA.textContent='AUTO-SLIDE: '+(s.au?'ON':'OFF'); bA.classList.toggle('on',s.au===1);
       var bD=document.getElementById('bDim');
       bD.textContent='DIM MALAM: '+(s.dm?'ON':'OFF'); bD.classList.toggle('on',s.dm===1);
+      var bS=document.getElementById('bSnd');
+      bS.textContent='SUARA: '+(s.snd?'ON':'OFF'); bS.classList.toggle('on',s.snd===1);
+      var bH=document.getElementById('bChm');
+      bH.textContent='CHIME: '+(s.chm?'ON':'OFF'); bH.classList.toggle('on',s.chm===1);
       if(document.activeElement!==slCon){ slCon.value=s.con; vCon.textContent=s.con; }
 
       document.getElementById('netTxt').textContent=s.wifi ? (s.ip+' · '+s.rssi+'dBm') : (s.ap ? 'AP · '+s.ip : 'WI-FI OFF');
@@ -1430,9 +1448,10 @@ input[type=text]{width:100%;background:#101217;border:1px solid #353844;color:#e
 )rawliteral";
 
 // ===================== DATA PET, META & KONFIGURASI (LITTLEFS) =====================
-#define PET_MAGIC   0x44475033UL  // "DGP3" (tetap agar data Pet tidak reset)
-#define META_MAGIC  0x44474D33UL  // "DGM3" (tetap agar Digi-Dex tidak reset)
-#define CFG_MAGIC   0x44474335UL  // "DGC5" (konfigurasi lokasi ADM4 BMKG)
+#define PET_MAGIC     0x44475033UL  // "DGP3" (tetap agar data Pet tidak reset)
+#define META_MAGIC    0x44474D33UL  // "DGM3" (tetap agar Digi-Dex tidak reset)
+#define CFG_MAGIC_OLD 0x44474335UL  // "DGC5" (migrasi tanpa reset lokasi)
+#define CFG_MAGIC     0x44474336UL  // "DGC6" (konfigurasi lokasi + suara buzzer)
 
 struct PetData {
   uint32_t magic;
@@ -1471,6 +1490,16 @@ struct MetaData {
   HofEntry hof[HOF_MAX];
 };
 
+struct ConfigDataOld {
+  uint32_t magic;
+  uint8_t page;
+  bool autoSlide;
+  bool autoDimNight;
+  uint8_t dayContrast;
+  char adm4[16];
+  char locName[16];
+};
+
 struct ConfigData {
   uint32_t magic;
   uint8_t page;
@@ -1479,6 +1508,8 @@ struct ConfigData {
   uint8_t dayContrast;
   char adm4[16];
   char locName[16];
+  bool soundEnabled;
+  bool hourlyChime;
 };
 
 PetData pet;
@@ -1545,6 +1576,21 @@ unsigned long btnDownMs = 0;
 bool btnHoldFired = false;
 bool btnReviveFired = false;
 
+// State Buzzer Aktif (non-blocking, D7 / GPIO 13)
+bool soundEnabled = true;
+bool hourlyChime = true;
+bool bootComplete = false;
+bool lowHungerBeepSent = false;
+bool sickBeepSent = false;
+int8_t lastChimeHour = -1;
+
+struct BuzStep { uint16_t onMs; uint16_t offMs; };
+static const uint8_t BUZ_MAX_STEPS = 6;
+BuzStep buzQueue[BUZ_MAX_STEPS];
+uint8_t buzLen = 0, buzIdx = 0;
+bool buzIsOn = false;
+unsigned long buzStepStartMs = 0;
+
 // ===================== HELPER WAKTU, VALIDASI & FORMAT =====================
 const char* DAYS_ID[7]   = { "MIN", "SEN", "SEL", "RAB", "KAM", "JUM", "SAB" };
 const char* MONTHS_ID[12]= { "JAN","FEB","MAR","APR","MEI","JUN","JUL","AGU","SEP","OKT","NOV","DES" };
@@ -1566,6 +1612,82 @@ bool isNightDimTime() {
   struct tm ti;
   if (!getLocalClock(ti)) return false;
   return (ti.tm_hour >= 22 || ti.tm_hour < 6);
+}
+
+// ===================== ENGINE BUZZER AKTIF (NON-BLOCKING) =====================
+void buzStop() {
+  digitalWrite(BUZZER_PIN, !BUZZER_ACTIVE_LEVEL);
+  buzLen = 0;
+  buzIdx = 0;
+  buzIsOn = false;
+}
+
+void buzPlayPattern(const BuzStep *steps, uint8_t count, bool force = false) {
+  if (!soundEnabled || count == 0 || count > BUZ_MAX_STEPS) return;
+  if (!force && isNightDimTime()) return;
+  for (uint8_t i = 0; i < count; i++) buzQueue[i] = steps[i];
+  buzLen = count;
+  buzIdx = 0;
+  buzIsOn = true;
+  buzStepStartMs = millis();
+  digitalWrite(BUZZER_PIN, BUZZER_ACTIVE_LEVEL);
+}
+
+void updateBuzzer(unsigned long now) {
+  if (buzLen == 0) return;
+  uint16_t dur = buzIsOn ? buzQueue[buzIdx].onMs : buzQueue[buzIdx].offMs;
+  if (now - buzStepStartMs < dur) return;
+
+  if (buzIsOn) {
+    digitalWrite(BUZZER_PIN, !BUZZER_ACTIVE_LEVEL);
+    buzIsOn = false;
+    buzStepStartMs = now;
+    if (buzQueue[buzIdx].offMs == 0) {
+      buzIdx++;
+      if (buzIdx >= buzLen) { buzLen = 0; buzIdx = 0; }
+      else {
+        buzIsOn = true;
+        digitalWrite(BUZZER_PIN, BUZZER_ACTIVE_LEVEL);
+      }
+    }
+  } else {
+    buzIdx++;
+    if (buzIdx >= buzLen) { buzLen = 0; buzIdx = 0; }
+    else {
+      buzIsOn = true;
+      buzStepStartMs = now;
+      digitalWrite(BUZZER_PIN, BUZZER_ACTIVE_LEVEL);
+    }
+  }
+}
+
+void buzClick()          { const BuzStep p[] = { {30, 0} }; buzPlayPattern(p, 1); }
+void buzFeed()           { const BuzStep p[] = { {45, 55}, {45, 0} }; buzPlayPattern(p, 2); }
+void buzPlay()           { const BuzStep p[] = { {35, 45}, {75, 0} }; buzPlayPattern(p, 2); }
+void buzCryo(bool on)    {
+  if (on) { const BuzStep p[] = { {110, 0} }; buzPlayPattern(p, 1); }
+  else    { const BuzStep p[] = { {35, 45}, {35, 0} }; buzPlayPattern(p, 2); }
+}
+void buzEvolve()         { const BuzStep p[] = { {60, 50}, {60, 50}, {60, 50}, {180, 0} }; buzPlayPattern(p, 4); }
+void buzAlert()          { const BuzStep p[] = { {55, 80}, {55, 0} }; buzPlayPattern(p, 2); }
+void buzChime()          { const BuzStep p[] = { {45, 90}, {45, 0} }; buzPlayPattern(p, 2); }
+void buzDead()           { const BuzStep p[] = { {160, 100}, {240, 0} }; buzPlayPattern(p, 2); }
+void buzTest()           { const BuzStep p[] = { {50, 60}, {100, 0} }; buzPlayPattern(p, 2, true); }
+
+void checkHourlyChime() {
+  if (!bootComplete) return;
+  struct tm ti;
+  if (!getLocalClock(ti)) return;
+  if (lastChimeHour < 0) {
+    lastChimeHour = (int8_t)ti.tm_hour;
+    return;
+  }
+  if (ti.tm_hour != lastChimeHour) {
+    lastChimeHour = (int8_t)ti.tm_hour;
+    if (hourlyChime && ti.tm_min == 0 && ti.tm_sec < 10) {
+      buzChime();
+    }
+  }
 }
 
 bool sanitizeAdm4(const String &raw, char *out, size_t outLen) {
@@ -1673,6 +1795,8 @@ void saveSettingsToFS() {
   cfg.dayContrast = dayContrast;
   strncpy(cfg.adm4, locAdm4, sizeof(cfg.adm4) - 1);
   strncpy(cfg.locName, locName, sizeof(cfg.locName) - 1);
+  cfg.soundEnabled = soundEnabled;
+  cfg.hourlyChime = hourlyChime;
 
   File f = LittleFS.open("/cfg2.bin", "w");
   if (f) {
@@ -1735,6 +1859,9 @@ void spawnEgg(bool traited) {
 
   petActionType = traited ? 4 : 2;
   petActionUntilMs = millis() + 3000UL;
+  lowHungerBeepSent = false;
+  sickBeepSent = false;
+  if (bootComplete) buzEvolve();
   updateAchievementsAndDex();
   savePetToFS();
 }
@@ -1811,6 +1938,7 @@ void checkEvolution(bool allowAnim) {
       petActionUntilMs = millis() + 4000UL;
       currentPage = 1;
       lastSlideMs = millis();
+      buzEvolve();
     }
     savePetToFS();
   } else {
@@ -1821,7 +1949,7 @@ void checkEvolution(bool allowAnim) {
 void loadFromFS() {
   fsReady = LittleFS.begin();
 
-  // 1. Konfigurasi (DGC5)
+  // 1. Konfigurasi (DGC6, kompatibel migrasi dari DGC5)
   if (fsReady && LittleFS.exists("/cfg2.bin")) {
     File f = LittleFS.open("/cfg2.bin", "r");
     if (f && f.size() == sizeof(ConfigData)) {
@@ -1831,6 +1959,23 @@ void loadFromFS() {
         autoSlide    = cfg.autoSlide;
         autoDimNight = cfg.autoDimNight;
         dayContrast  = (cfg.dayContrast >= 15) ? cfg.dayContrast : 120;
+        soundEnabled = cfg.soundEnabled;
+        hourlyChime  = cfg.hourlyChime;
+        cfg.adm4[sizeof(cfg.adm4) - 1] = '\0';
+        cfg.locName[sizeof(cfg.locName) - 1] = '\0';
+        char vAdm4[16];
+        if (sanitizeAdm4(String(cfg.adm4), vAdm4, sizeof(vAdm4))) strncpy(locAdm4, vAdm4, sizeof(locAdm4));
+        if (cfg.locName[0] != '\0') sanitizeLocName(String(cfg.locName), locName, sizeof(locName));
+      }
+    } else if (f && f.size() == sizeof(ConfigDataOld)) {
+      ConfigDataOld cfg;
+      if (f.read((uint8_t*)&cfg, sizeof(ConfigDataOld)) == sizeof(ConfigDataOld) && cfg.magic == CFG_MAGIC_OLD) {
+        currentPage  = (cfg.page < NUM_PAGES) ? cfg.page : 0;
+        autoSlide    = cfg.autoSlide;
+        autoDimNight = cfg.autoDimNight;
+        dayContrast  = (cfg.dayContrast >= 15) ? cfg.dayContrast : 120;
+        soundEnabled = true;
+        hourlyChime  = true;
         cfg.adm4[sizeof(cfg.adm4) - 1] = '\0';
         cfg.locName[sizeof(cfg.locName) - 1] = '\0';
         char vAdm4[16];
@@ -2284,7 +2429,8 @@ void feedPet() {
   pet.mood   = fminf(100.0f, pet.mood + 10.0f);
   pet.sick = false;
   pet.sickFlag = false;
-  if (pet.hunger >= 40.0f) pet.hungerFlag = false;
+  sickBeepSent = false;
+  if (pet.hunger >= 40.0f) { pet.hungerFlag = false; lowHungerBeepSent = false; }
   pet.starveSec = 0;
 
   previewFormId = -1;
@@ -2293,6 +2439,7 @@ void feedPet() {
   currentPage = 1;
   lastSlideMs = millis();
   showSplash = false;
+  buzFeed();
   savePetToFS();
 }
 
@@ -2305,6 +2452,7 @@ void playPet() {
   currentPage = 1;
   lastSlideMs = millis();
   showSplash = false;
+  buzPlay();
   savePetToFS();
 }
 
@@ -2315,6 +2463,7 @@ void toggleCryo() {
   currentPage = 1;
   lastSlideMs = millis();
   showSplash = false;
+  buzCryo(pet.frozen);
   savePetToFS();
 }
 
@@ -2342,11 +2491,16 @@ void updatePetSimulation(float dtSec) {
           pet.sickFlag = true;
           pet.careMistakes++;
         }
+        if (!sickBeepSent) {
+          sickBeepSent = true;
+          buzAlert();
+        }
         savePetToFS();
       }
       pet.starveSec++;
       if (pet.starveSec >= SICK_DEATH_SEC) {
         pet.alive = false;
+        buzDead();
         recordHof(meta.gen, pet.formId, 2, pet.ageSec);
         saveMetaToFS();
         savePetToFS();
@@ -2366,6 +2520,10 @@ void updatePetSimulation(float dtSec) {
   pet.hunger = fmaxf(0.0f, pet.hunger - dtSec * HUNGER_DECAY_PER_SEC * sleepMul * getHungerEnduranceMul());
   pet.mood   = fmaxf(0.0f, pet.mood   - dtSec * MOOD_DECAY_PER_SEC   * sleepMul);
 
+  if (pet.hunger < 25.0f && !lowHungerBeepSent) {
+    lowHungerBeepSent = true;
+    buzAlert();
+  }
   if (pet.hunger < 15.0f && !pet.hungerFlag) {
     pet.hungerFlag = true;
     pet.careMistakes++;
@@ -2875,6 +3033,7 @@ void handleFlashButton(unsigned long now) {
       previewFormId = -1;
       currentPage = (currentPage + 1) % NUM_PAGES;
       lastSlideMs = now;
+      buzClick();
     }
   }
   btnPrev = pressed;
@@ -2950,6 +3109,11 @@ void setupRoutes() {
     server.send(204, "text/plain", "");
   });
 
+  server.on("/beep", HTTP_GET, []() {
+    buzTest();
+    server.send(204, "text/plain", "");
+  });
+
   server.on("/backup", HTTP_GET, []() {
     server.send(200, "text/plain", makeBackupCode());
   });
@@ -2970,6 +3134,8 @@ void setupRoutes() {
     }
     if (server.hasArg("auto")) { autoSlide = !autoSlide; lastSlideMs = millis(); saveCfg = true; }
     if (server.hasArg("dim"))  { autoDimNight = !autoDimNight; saveCfg = true; }
+    if (server.hasArg("snd"))  { soundEnabled = !soundEnabled; if (!soundEnabled) buzStop(); saveCfg = true; }
+    if (server.hasArg("chm"))  { hourlyChime = !hourlyChime; saveCfg = true; }
     if (server.hasArg("con")) {
       int c = server.arg("con").toInt();
       if (c < 15) c = 15;
@@ -3067,12 +3233,12 @@ void setupRoutes() {
     else if (pet.ageSec >= TWILIGHT_START_SEC) cond = "SENJA";
     else if (pet.mood > 75.0f) cond = "SENANG";
 
-    char buf[580];
+    char buf[620];
     snprintf(buf, sizeof(buf),
       "{\"clk\":\"%s\",\"alive\":%d,\"frz\":%d,\"sck\":%d,\"fid\":%u,\"fn\":\"%s\","
       "\"stg\":\"%s\",\"pth\":\"%s\",\"pi\":%u,\"gen\":%u,\"age\":\"%s\",\"best\":\"%s\","
       "\"mis\":%u,\"amd\":%d,\"cond\":\"%s\",\"evo\":\"%s\",\"ep\":%u,"
-      "\"fd\":%d,\"md\":%d,\"dex\":%lu,\"ach\":%lu,\"pg\":%u,\"au\":%d,\"dm\":%d,\"con\":%u,"
+      "\"fd\":%d,\"md\":%d,\"dex\":%lu,\"ach\":%lu,\"pg\":%u,\"au\":%d,\"dm\":%d,\"con\":%u,\"snd\":%d,\"chm\":%d,"
       "\"wifi\":%d,\"ap\":%d,\"ip\":\"%s\",\"rssi\":%ld,\"wx\":\"%s\",\"adm4\":\"%s\",\"loc\":\"%s\"}",
       clk, pet.alive ? 1 : 0, pet.frozen ? 1 : 0, pet.sick ? 1 : 0,
       pet.formId, FORMS[pet.formId].name,
@@ -3082,6 +3248,7 @@ void setupRoutes() {
       (int)roundf(pet.hunger), (int)roundf(pet.mood),
       (unsigned long)meta.dexMask, (unsigned long)meta.achMask,
       currentPage, autoSlide ? 1 : 0, autoDimNight ? 1 : 0, dayContrast,
+      soundEnabled ? 1 : 0, hourlyChime ? 1 : 0,
       netOnline ? 1 : 0, isAPMode ? 1 : 0, localIpStr, (long)lastRssi,
       wxS, locAdm4, locName);
     server.send(200, "application/json", buf);
@@ -3150,6 +3317,8 @@ void connectWiFi() {
 void setup() {
   Serial.begin(115200);
   pinMode(FLASH_BTN, INPUT_PULLUP);
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, !BUZZER_ACTIVE_LEVEL);
 
   Wire.begin(OLED_SDA, OLED_SCL);
   if (!display.begin(SSD1306_SWITCHCAPVCC, SCREEN_ADDRESS)) {
@@ -3158,6 +3327,8 @@ void setup() {
   Wire.setClock(400000);
 
   loadFromFS();
+  lowHungerBeepSent = (pet.hunger < 25.0f);
+  sickBeepSent = pet.sick;
   updateDisplayContrast();
   connectWiFi();
   setupRoutes();
@@ -3171,6 +3342,7 @@ void setup() {
   lastShiftMs     = now;
   lastWifiCheckMs = now;
   lastRssiCheckMs = now;
+  bootComplete    = true;
 }
 
 void loop() {
@@ -3181,6 +3353,8 @@ void loop() {
 
   unsigned long now = millis();
   handleFlashButton(now);
+  updateBuzzer(now);
+  checkHourlyChime();
 
   if (!offlineTimeApplied) {
     applyOfflineElapsedTime();

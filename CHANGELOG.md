@@ -1,0 +1,17 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Added
+- Dukungan **buzzer aktif non-blocking** pada pin `D7` (GPIO 13) dengan opsi `BUZZER_ACTIVE_LEVEL` (`HIGH` default, bisa diubah ke `LOW` untuk modul *active-low*).
+- Pola *bip* V-Pet untuk klik tombol fisik `FLASH`, makan/obati (`feedPet`), main/latih (`playPet`), toggle Cryo-Stasis (`toggleCryo`), menetas/evolusi/reinkarnasi (`spawnEgg`, `checkEvolution`), peringatan 1x lapar `< 25%` & sakit (`pet.sick`), serta suara saat mati.
+- **Chime per jam** (`:00`) ala jam digital yang otomatis berhenti selama jam hening malam (`22:00–06:00`).
+- Kontrol Web Dashboard tab `OLED & SYS`: tombol **`SUARA: ON/OFF`**, **`CHIME: ON/OFF`**, dan **`TES`** (`/beep`), ditambah field `snd` dan `chm` pada endpoint `/state`.
+- Persistensi pengaturan `soundEnabled` dan `hourlyChime` di LittleFS (`CFG_MAGIC` `DGC6`) dengan migrasi otomatis dari `DGC5` (`ConfigDataOld`) agar lokasi BMKG, nama daerah, kontras, data Pet, dan Digi-Dex tidak ikut ter-reset.
+
+### Fixed
+- Komentar panduan `Flash Size` di header `oled_esp8266_digipet_clock.ino` diperbaiki dari `4MB (FS:1MB OTA:~1019KB)` ke `4MB (FS:2MB OTA:~1019KB)` agar sesuai dengan default partisi `nodemcuv2` (`4M2M`) dan mencegah pergeseran alamat LittleFS saat upload.
