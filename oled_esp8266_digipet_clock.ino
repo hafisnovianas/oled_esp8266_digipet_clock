@@ -46,6 +46,7 @@
 #include <ESP8266HTTPClient.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266mDNS.h>
+#include <ArduinoOTA.h>
 #include <LittleFS.h>
 #include <time.h>
 #include <Wire.h>
@@ -3267,13 +3268,64 @@ void setupRoutes() {
   });
 }
 
-// ===================== KONEKSI WI-FI & NTP =====================
+// ===================== KONEKSI WI-FI, NTP & OTA =====================
+bool otaStarted = false;
+uint8_t otaLastPct = 255;
+
+void setupOTA() {
+  if (otaStarted) return;
+  otaStarted = true;
+  ArduinoOTA.setHostname("deskpet");
+  ArduinoOTA.setPassword(OTA_PASS);
+
+  ArduinoOTA.onStart([]() {
+    otaLastPct = 255;
+    buzStop();
+    savePetToFS();
+    display.clearDisplay();
+    display.setTextSize(1);
+    display.setTextColor(SSD1306_WHITE);
+    display.setCursor(22, 16);
+    display.print(F("OTA UPDATE..."));
+    display.drawRect(14, 34, 100, 8, SSD1306_WHITE);
+    display.display();
+  });
+  ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
+    uint8_t pct = (total > 0) ? (uint8_t)((progress * 100UL) / total) : 0;
+    if (pct == otaLastPct) return;
+    otaLastPct = pct;
+    display.fillRect(16, 36, (int16_t)((pct * 96) / 100), 4, SSD1306_WHITE);
+    display.fillRect(46, 46, 36, 10, SSD1306_BLACK);
+    display.setCursor(50, 46);
+    display.print(pct);
+    display.print('%');
+    display.display();
+  });
+  ArduinoOTA.onEnd([]() {
+    display.fillRect(14, 46, 100, 12, SSD1306_BLACK);
+    display.setCursor(34, 46);
+    display.print(F("SELESAI!"));
+    display.display();
+  });
+  ArduinoOTA.onError([](ota_error_t) {
+    display.clearDisplay();
+    display.setTextSize(1);
+    display.setTextColor(SSD1306_WHITE);
+    display.setCursor(26, 26);
+    display.print(F("OTA GAGAL!"));
+    display.display();
+    delay(1500);
+  });
+  ArduinoOTA.begin();
+}
+
 void startStationServices() {
   String ip = WiFi.localIP().toString();
   strncpy(localIpStr, ip.c_str(), sizeof(localIpStr) - 1);
   localIpStr[sizeof(localIpStr) - 1] = '\0';
 
   MDNS.begin("deskpet");
+  setupOTA();
   configTime(7 * 3600, 0, "pool.ntp.org", "time.google.com", "id.pool.ntp.org");
 }
 
@@ -3361,6 +3413,7 @@ void loop() {
   server.handleClient();
   if (!isAPMode && WiFi.status() == WL_CONNECTED) {
     MDNS.update();
+    ArduinoOTA.handle();
   }
 
   unsigned long now = millis();
