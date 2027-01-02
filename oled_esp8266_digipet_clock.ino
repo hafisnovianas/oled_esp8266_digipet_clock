@@ -87,7 +87,7 @@ const char* AP_PASS   = "12345678";
 
 // Interval jaringan ramah single-core ESP8266
 #define RSSI_INTERVAL_MS       5000UL               // Baca kekuatan sinyal Wi-Fi lokal tiap 5 detik
-#define WEATHER_INTERVAL_MS    1800000UL            // Update cuaca tiap 30 menit
+#define WEATHER_INTERVAL_MS    900000UL             // Update cuaca tiap 15 menit
 
 // Jumlah Halaman, Monster & Pencapaian
 #define NUM_PAGES              3
