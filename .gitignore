@@ -9,3 +9,6 @@ build/
 *.bin
 *.elf
 *.map
+
+# Dokumen pengajuan lokal (surat permohonan, NIB, PDF, dll.)
+dokumen_sihat/
